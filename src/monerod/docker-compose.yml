@@ -1,0 +1,250 @@
+# ============================================================
+# monerod v0.18.3.4 for TOS 7 (#1130)
+# - Upstream: https://github.com/sethforprivacy/simple-monerod-docker
+#   (MIT image definition, see research/terramaster-apps-1130.md
+#   section 2; LICENSE at the image build revision 2cc13123:
+#   1,084 B, sha256
+#   fb7f203be01b5ed51682c2d1aae541570fbfb9eb91d04db30806833f27e07527,
+#   the canonical MIT text. No carve-out, no commercial
+#   licence.) Monero itself (github.com/monero-project/monero)
+#   is BSD-3-Clause licensed (LICENSE at tag v0.18.3.4:
+#   2,730 B, sha256
+#   c2fe351163f4e0cee45d38e9481f2ea60f3cb77b24f818c4a2c740383f2f4cb2;
+#   see upstream-LICENSE.txt).
+#   The image definition repo was renamed from
+#   sethsimmons/simple-monerod (that name now 404s on the
+#   GitHub API). The image is the author's own build
+#   (Dockerfile pins monero-project/monero v0.18.3.4 at
+#   commit b089f9ee69924882c5d14dd1a6991deb05d9d1cd, verified
+#   by hash at build time; built by the author's workflow
+#   for linux/amd64 and linux/arm64, pushed to
+#   docker.io/sethsimmons/simple-monerod with :v0.18.3.4).
+# - Image: sethsimmons/simple-monerod:v0.18.3.4 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-29:
+#   amd64 17,821,158 B
+#   sha256:45811e099ad2d4170e6d661c87923d32f275e39fa933996a191bfd91fbbc90c8,
+#   arm64 17,098,554 B
+#   sha256:469c3f877f91017af25dc01e75380f0d56c73880fb7b24c9c1ede5440915ffd6;
+#   manifest index sha256:a17e6e72c8eafb05d04a4dc5f2dda8a9f0c237c7013b0936fcee180c4a284104.
+#   The version tag v0.18.3.4 is pinned; latest is the same
+#   2024-12-12 build. The image config (both arches) says
+#   User "monero:monero" (non-root default, UID 1000),
+#   Entrypoint ["/entrypoint.sh"], Cmd
+#   ["--rpc-restricted-bind-ip=0.0.0.0",
+#   "--rpc-restricted-bind-port=18089", "--no-igd",
+#   "--no-zmq", "--enable-dns-blocklist",
+#   "--ban-list=/home/monero/ban_list.txt"], ExposedPorts
+#   18080/tcp + 18089/tcp, Volumes none, HEALTHCHECK
+#   curl --fail http://localhost:18081/get_height
+#   (interval 30s, timeout 5s), no HOME env.
+# - License: BSD-3-Clause (monerod itself); the image
+#   definition is MIT (disclosed in .lang and Remarks).
+# - Single container, ONE published port: restricted RPC
+#   on 18089 inside, 19745 on the NAS (the x-app-meta web
+#   port). P2P on 18080 inside is NOT published (outbound
+#   only; the node still syncs, but accepts no inbound
+#   peers). Full RPC on 18081 stays on loopback
+#   (127.0.0.1:18081) and is not published. Plain HTTP by
+#   design for the restricted RPC (monerod has no TLS).
+#   The server binds restricted RPC to 0.0.0.0:18089 and
+#   P2P to 0.0.0.0:18080 by default (stock Cmd + wrapper).
+# - Non-root: the image already runs as USER monero:monero
+#   (UID == GID == 1000 per the Dockerfile's adduser and
+#   the author's README; the upstream examples compose
+#   also uses user: ${FIXUID:-1000}:${FIXGID:-1000}).
+#   This package makes it explicit with user "1000:1000"
+#   (the TOS uid-1000 convention). No root_exemption is
+#   needed: root is avoided, so V1 does not apply.
+#   cap_add is not needed (no privileged ports, no
+#   capabilities). The stock entrypoint runs fixuid -q
+#   (a setuid-root helper that remaps the monero user's
+#   UID to the runtime UID) -- but fixuid EXITS NON-ZERO
+#   when it is not run as root, and the stock entrypoint
+#   is `set -e`, so under user 1000:1000 the stock
+#   entrypoint dies before monerod starts (measured
+#   2026-12-29 bootcheck run 1: boot log is the fixuid
+#   warning only, no RPC, no lmdb). The "no-op at
+#   1000:1000" assumption in research §4 was wrong.
+#   The wrapper therefore does NOT reuse the stock
+#   entrypoint: it execs monerod --non-interactive
+#   directly with the same flags the stock entrypoint
+#   would have added (numactl is absent from the image,
+#   so nothing else is lost).
+# - D18 fallback (live dir): the stock entrypoint does NO
+#   runtime chown (unlike the 2026 upstream entrypoint,
+#   which chowns only when run as root; this 2024-12-12
+#   image's entrypoint is fixuid-only). If the TOS review
+#   lab creates appdata root-owned, uid 1000 cannot write
+#   and the container dies before serving anything. The
+#   wrapper therefore probes writability of
+#   /home/monero/.bitmonero with a touch probe and, when
+#   it fails, redirects ONLY via --data-dir to
+#   /tmp/monerod-live/.bitmonero. No directory is copied
+#   (the cp -a mode trap of 2026-12-20 cannot fire);
+#   readable existing small files (bitmonero.conf,
+#   p2pstate.bin) are imported file-by-file with chmod u+w
+#   right after the copy. lmdb/ is NOT imported (the
+#   pruned chain alone is ~60-70 GB; copying it into a
+#   live dir is a waste of capacity and time), so a
+#   fallback start re-syncs from scratch -- the WARNING
+#   says so. monero.log is not imported either (ephemeral).
+#   On a normal install the mount is writable and the
+#   fallback never fires. This design differs from the
+#   Tile38 -2 / Pluton -2 / GOFF -3 live-dir fallbacks
+#   (datadir switch instead of file copying), but it is
+#   still Phase C's decision point in the boot check: if
+#   the fallback itself breaks startup, redesign before
+#   submitting -- the same implementation is NOT reused
+#   unverified (Tile38/Pluton/GOFF lesson).
+# - Pruning (C9): --prune-blockchain is added by the
+#   wrapper (the stock Cmd does not carry it; the runtipi
+#   compose does). Pruning keeps disk use near 60-70 GB,
+#   but the first sync STILL downloads and validates the
+#   whole chain (~295 GB as of Oct 2026) and takes hours
+#   to days. The .lang / Remarks say so. The boot check
+#   does NOT wait for sync to finish (startup + RPC
+#   response is the check).
+# - Auth (S4): NO default password. --rpc-login is NOT
+#   set. The restricted RPC is unauthenticated read-only
+#   by upstream design (height, chain info, fee estimates
+#   and wallet lookups; it refuses mining, node control,
+#   peer lists and shutdown). The full RPC stays on
+#   loopback. The .lang / Remarks disclose this.
+# - --confirm-external-bind: NOT passed. The guard is for
+#   the unrestricted RPC; the restricted listener is
+#   designed to be public and the author's own commands
+#   bind it to 0.0.0.0 without the flag. The boot check
+#   verifies the stock arguments start cleanly (Phase A);
+#   if monerod refuses, the flag is added (it changes
+#   nothing about the restricted listener's nature).
+# - Telemetry (C8): none. monerod has no telemetry and no
+#   self-update check. Its only outbound traffic is Monero
+#   P2P (peers + DNS seeds for peer discovery), which is
+#   the function of the app.
+# - Healthcheck: the image ships one (curl
+#   http://localhost:18081/get_height, the loopback full
+#   RPC). The compose replaces it with a probe of the
+#   PUBLISHED endpoint: curl -fsS
+#   http://127.0.0.1:18089/get_height. get_height answers
+#   once the restricted RPC is up, including during
+#   initial block download. Not a --version probe. curl
+#   IS in the image (apk add curl). start_period 120s
+#   covers first-start LMDB creation; the boot check
+#   measures the real time to first RPC response and the
+#   start_period is adjusted here if 120s proves wrong.
+# - HOME: the image config sets no HOME env var; the
+#   passwd home is /home/monero (adduser default) and the
+#   WorkingDir is /home/monero. The wrapper passes
+#   --data-dir explicitly so startup does not depend on
+#   HOME, and the compose sets HOME=/home/monero
+#   (matching the passwd home) as belt and braces.
+# - Staleness: v0.18.3.4 was pushed 2024-12-12; the
+#   author's current workflow pushes to GHCR only, so no
+#   newer Hub tag is expected, while Monero itself is at
+#   0.18.5.5 (Dec 2026). The .lang / Remarks disclose the
+#   version's age and the Hub channel stop. The FCMP++
+#   fork (tentatively Mar 2027) would leave v0.18.3.4
+#   behind the network; a fix would need the GHCR image
+#   (E9 pilot, owner decision). Re-check for a newer Hub
+#   tag before submitting.
+# - read_only is NOT set (not a TOS package requirement;
+#   the app writes its state to /home/monero/.bitmonero
+#   by design).
+# - Volumes: one mount, under the TOS appdata tree.
+#   /home/monero/.bitmonero holds lmdb/, p2pstate.bin,
+#   bitmonero.conf (when the user creates one) and
+#   monero.log (when --log-file is set; the wrapper does
+#   not set it, so logs go to stdout).
+# - stop_grace_period 300s (LMDB flush on shutdown is
+#   normally well under a minute. The boot check measures
+#   the real shutdown time and 300s is raised here if it
+#   proves too short).
+# - Test-port override (harness only): MONEROD_RESTRICTED_PORT
+#   / MONEROD_P2P_PORT default to 18089 / 18080. The boot
+#   check sets them to test ports (18080 is the CONNECT
+#   relay's port, so the real ports cannot be used there).
+#   The package itself never sets them.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: sethsimmons/simple-monerod:v0.18.3.4
+    container_name: __APP_ID__
+    restart: unless-stopped
+    stop_grace_period: 300s
+    user: "1000:1000"
+    environment:
+      - TZ=UTC
+      - HOME=/home/monero
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/.bitmonero:/home/monero/.bitmonero
+    ports:
+      - "19745:18089"
+    # Wrapper entrypoint (sh -c: the image is Alpine, so
+    # /bin/sh exists; there is no tini in the image).
+    # It (1) touch-probes writability of
+    # /home/monero/.bitmonero, (2) when not writable,
+    # redirects via --data-dir to a live dir under /tmp
+    # (D18; chain data in the live dir does not survive a
+    # container recreation and a fallback start re-syncs
+    # from scratch -- lmdb/ is NOT copied), importing
+    # readable existing small files file-by-file with
+    # chmod u+w right after the copy, (3) records the
+    # effective datadir in /tmp/monerod-datadir for
+    # diagnostics, (4) then execs monerod directly
+    # (monerod --non-interactive + the flags below).
+    # It does NOT exec the stock /entrypoint.sh: that
+    # script is `set -e` + `exec fixuid -q ...`, and
+    # fixuid exits non-zero when not run as root, so
+    # under user 1000:1000 the stock entrypoint dies
+    # before monerod starts (measured 2026-12-29
+    # bootcheck run 1). The stock CMD is replaced
+    # by the wrapper's explicit argument list (the image
+    # Cmd is passed as $0/$1... to sh -c and ignored).
+    # No sed is used in the wrapper (the YAML
+    # double-quoted-scalar sed `a\` trap of 2026-12-27
+    # cannot fire).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # WRAPPER-BEGIN
+        DATADIR="/home/monero/.bitmonero"
+        LIVE="/tmp/monerod-live/.bitmonero"
+        RPC_PORT="${MONEROD_RESTRICTED_PORT:-18089}"
+        P2P_PORT="${MONEROD_P2P_PORT:-18080}"
+        if touch "$DATADIR/.monerod-write-probe" 2>/dev/null; then
+          rm -f "$DATADIR/.monerod-write-probe"
+        else
+          echo "[monerod-wrapper] WARNING: /home/monero/.bitmonero is not writable (TOS appdata root-owned?); using live dir /tmp/monerod-live/.bitmonero -- chain data will not survive a container recreation and sync restarts from scratch" >&2
+          mkdir -p "$LIVE"
+          for f in bitmonero.conf p2pstate.bin; do
+            if [ -f "$DATADIR/$f" ] && [ -r "$DATADIR/$f" ]; then
+              cp "$DATADIR/$f" "$LIVE/$f" 2>/dev/null && chmod u+w "$LIVE/$f" 2>/dev/null || echo "[monerod-wrapper] WARNING: could not import $DATADIR/$f" >&2
+            elif [ -f "$DATADIR/$f" ]; then
+              echo "[monerod-wrapper] WARNING: $DATADIR/$f exists but is not readable -- it will not be imported" >&2
+            fi
+          done
+          chmod -R u+w "$LIVE" 2>/dev/null
+          DATADIR="$LIVE"
+        fi
+        echo "$DATADIR" > /tmp/monerod-datadir
+        exec monerod --non-interactive --data-dir="$DATADIR" --rpc-restricted-bind-ip=0.0.0.0 --rpc-restricted-bind-port="$RPC_PORT" --p2p-bind-port="$P2P_PORT" --no-igd --no-zmq --enable-dns-blocklist --ban-list=/home/monero/ban_list.txt --prune-blockchain
+        # WRAPPER-END
+    # Healthcheck: real probe with the image's own curl
+    # (get_height answers once the restricted RPC is up,
+    # including during initial block download). Probes the
+    # PUBLISHED endpoint (18089), not the image's own
+    # loopback probe (18081). Not a --version probe.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18089/get_height || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 19745
+    protocol: http
