@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Monerod: a chain of blocks. Self-drawn, no trademark. -->
+  <rect x="20" y="4" width="24" height="13" rx="2" fill="#ff7a1a" stroke="#16324f" stroke-width="2"/>
+  <rect x="20" y="25" width="24" height="13" rx="2" fill="#2f6fb2" stroke="#16324f" stroke-width="2"/>
+  <rect x="20" y="46" width="24" height="13" rx="2" fill="#7fb069" stroke="#16324f" stroke-width="2"/>
+  <line x1="32" y1="17" x2="32" y2="25" stroke="#16324f" stroke-width="2"/>
+  <line x1="32" y1="38" x2="32" y2="46" stroke="#16324f" stroke-width="2"/>
+  <circle cx="32" cy="10" r="2" fill="#ffffff"/>
+  <circle cx="32" cy="31" r="2" fill="#ffffff"/>
+  <circle cx="32" cy="52" r="2" fill="#ffffff"/>
+</svg>
